@@ -210,7 +210,8 @@ def simple_shear_2d(nelx: int, nely: int,
     # forces at the pinned dofs are the (physically meaningful) reactions of
     # the support.
     fixed = np.arange(1, (nely+1)*2, 2) # left side, y-direction
-    fixed = np.hstack([fixed, [0, 2*nely]]) # x-direction of two left side nodes
+    #fixed = np.hstack([fixed, [0+16, 2*nely-16]]) # x-direction of two left side nodes
+    fixed = sparse_rigid_body_dofs_2d(nelx, nely)
     fixed = np.unique(fixed)
     '''
     fixed = [np.arange(0,(nely+1)*2,2)]
@@ -378,11 +379,13 @@ def tensiletest_2d(nelx: int, nely: int,
     f = np.zeros((ndof, 1))
     u = np.zeros((ndof, 1))
     # applied force 
-    f[-2:-(2*(nely+2)):-2] = 1.*sign # right side f_y = +1
+    f[-2:-(2*(nely+2)):-2] = 0.5*sign # right side f_y = +1
+    f[:(2*(nely+2)):2] = -0.5*sign # right side f_y = +1
     # fixed dofs
-    fixed = [np.arange(0, (nely+1)*2, 2)] # left side
-    fixed += [np.arange(1, (nelx + 1)*(nely+1)*2, (nely + 1)*2)] # top 
-    fixed += [np.arange(nely*2 + 1 , (nelx+1)*(nely+1)*2, (nely + 1)*2)] # bottom 
+    #fixed = [np.arange(0, (nely+1)*2, 2)] # left side
+    #fixed += [np.arange(1, (nelx + 1)*(nely+1)*2, (nely + 1)*2)] # top 
+    #fixed += [np.arange(nely*2 + 1 , (nelx+1)*(nely+1)*2, (nely + 1)*2)] # bottom 
+    fixed = sparse_rigid_body_dofs_2d(nelx=nelx, nely=nely)
     fixed = np.hstack(fixed)
     '''
     fixed += [np.arange(nelx*(nely+1)*2 + 1 , nelx*(nely+2)*2 + 2,2)] # right side 
