@@ -35,7 +35,7 @@ def fem_tensiletest(nelx, nely, nelz=None,
                     KE=None, edofMat=None, ndof=None,
                     lin_solver="cvxopt-cholmod", preconditioner=None,
                     assembly_mode="full", l=1.,
-                    file="visualisation/shear/pure_sheartest",
+                    file="visualisation/shear/simple_sheartest",
                     export=True,
                     thresholds=None):
     """
@@ -90,7 +90,7 @@ def fem_tensiletest(nelx, nely, nelz=None,
     ymin = ymax*5.
     if nelz is None:
         ndim = 2
-        bc = force_simple_shear_2d
+        bc = pure_shear_2d 
     else:
         ndim = 3
         bc = tensiletest_3d
@@ -106,7 +106,7 @@ def fem_tensiletest(nelx, nely, nelz=None,
     else:
         f = f_input
     # interpolate material properties
-    yield_scaled = weibull_redistribute(thresholds, scale=sigma_0) 
+    yield_scaled = weibull_redistribute(thresholds, k=k, scale=sigma_0) 
     # entries of stiffness matrix
     rhs = f
     # apply boundary conditions to matrix
@@ -158,7 +158,7 @@ def fem_tensiletest(nelx, nely, nelz=None,
                    nelz=nelz,
                    elem_size=l,
                    xPhys=xPhys,
-                   u=remove_rigid_body_motion(u, nelx=nelx, nely=nely, nelz=nelz),f=f,
+                   u=u,f=f,
                    nodal_variables=fixed_or_not_dict,
                    element_variables={'yield' : yield_scaled},
                    eps=eps,
@@ -173,7 +173,7 @@ def get_stiffnessmatrix(nelx, nely, nelz=None,
         ndim = 2
         lk = lk_linear_elast_2d
         create_edofMat = create_edofMat2d
-        bc = force_simple_shear_2d
+        bc = pure_shear_2d 
     else:
         ndim = 3
         lk = lk_linear_elast_3d
@@ -215,13 +215,15 @@ def get_stiffnessmatrix(nelx, nely, nelz=None,
 
 if __name__ == "__main__":
     #
-    nelx = 100 
-    nely = 100
+    i = 3 
+    nelx = 64 
+    nely = 64
     nelz = None
-    steps = 100
+    steps = 500
     penal=3 
     Emax=100 #GPa
     Emin=1e-9 #???
+    k=4
     nu=0.42 # e.g. Pt57.5Cu14.7- doi:10.1016/j.actamat.2007.01.052    
     l=1.
     sigma_0=2.7 #GPa
@@ -256,33 +258,38 @@ if __name__ == "__main__":
                                                                                Emax=Emax, Emin=Emin, penal=penal, l=l, nu=nu,
                                                                                KE=KE, edofMat=edofMat, ndof=ndof, sigma_0=sigma_0,
                                                                                nelz=None, xPhys=xPhys, lin_solver=solver,
-                                                                               file="visualisation/shear/force_simple_shear_test_0",
+                                                                               file=f"visualisation/shear/pure_shear/pure_shear_k{k}_0",
                                                                                thresholds=thresholds)
     f, xPhys, damage, eps, eps_pl, yield_scaled, E_scaled = burn_max_element(f, u, eps, eps_pl, sigma_vm, yield_scaled, sigma_0, edofMat, l,xPhys, damage, penal, E_scaled, Emin, Emax, nu)
    
     KE = apply_bc(K=KE, solver=solver,
             free=free,fixed=fixed) 
+    fact = None
+    precond = None
     for step in range(1,steps):
         rhs = f
         u[free, :], fact, precond, = solve_lin(K=KE, 
                                            rhs=rhs[free], 
                                            solver=solver,
-                                           preconditioner=preconditioner)
+                                           preconditioner=preconditioner,
+                                           factorization=fact,
+                                           P=precond)
         eps = np.array(get_element_strain(u, edofMat, nelz, l)) 
         #eps_pl = np.zeros(eps.shape, dtype=float)
         sigma_vm = get_vm_stress(u, xPhys, edofMat,nelx, nely, nelz, l)
         fixed_or_not = np.zeros(f.shape[0])
         fixed_or_not[fixed] = 1
         fixed_or_not_dict = {"fixed_x" : fixed_or_not[::2,None], "fixed_y" : fixed_or_not[1::2,None]}
-        file=f"visualisation/shear/force_simple_shear_test_{step}" 
-        export_vtk(filename=file,
-                   nelx=nelx,
-                   nely=nely,
-                   nelz=nelz,
-                   elem_size=l,
-                   xPhys=xPhys - damage,
-                   eps_pl=eps_pl,
-                   u=remove_rigid_body_motion(u, nelx=nelx, nely=nely, nelz=nelz),f=f, eps=eps, nodal_variables=fixed_or_not_dict,
-                   element_variables={'yield' : yield_scaled},
-                   stress_vm=sigma_vm)
+        file=f"visualisation/shear/pure_shear/pure_shear_k{k}_{step}" 
+        if step % 5 == 0:
+            export_vtk(filename=file,
+                    nelx=nelx,
+                    nely=nely,
+                    nelz=nelz,
+                    elem_size=l,
+                    xPhys=xPhys - damage,
+                    eps_pl=eps_pl,
+                    u=u,f=f, eps=eps, nodal_variables=fixed_or_not_dict,
+                    element_variables={'yield' : yield_scaled},
+                    stress_vm=sigma_vm)
         f, xPhys, damage, eps, eps_pl, yield_scaled, E_scaled = burn_max_element(f, u, eps, eps_pl, sigma_vm, yield_scaled, sigma_0, edofMat, l,xPhys, damage, penal, E_scaled, Emin, Emax, nu)
