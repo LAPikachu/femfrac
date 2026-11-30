@@ -1,255 +1,144 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 import numpy as np
-# set up finite element problem
+
 from topoptlab.fem import create_matrixinds
 from topoptlab.elements.bilinear_quadrilateral import create_edofMat as create_edofMat2d
 from topoptlab.elements.trilinear_hexahedron import create_edofMat as create_edofMat3d
-# heatplate example 
-# default application case that provides boundary conditions, etc.
 from topoptlab.example_bc.heat_conduction import rectangle_2d, heatplate_2d, heatplate_3d
-# different elements/physics
 from topoptlab.elements.poisson_2d import lk_poisson_2d
 from topoptlab.elements.poisson_3d import lk_poisson_3d
-
-from topoptlab.example_bc.lin_elast import tensiletest_2d, tensiletest_3d
-from topoptlab.elements.linear_elasticity_2d import lk_linear_elast_2d
-from topoptlab.elements.linear_elasticity_3d import lk_linear_elast_3d
-# generic functions for solving phys. problem
-from topoptlab.fem import assemble_matrix,apply_bc
+from topoptlab.fem import assemble_matrix, apply_bc
 from topoptlab.solve_linsystem import solve_lin
-# output final design to a Paraview readable format
-from topoptlab.output_designs import export_vtk
-#
 from topoptlab.material_interpolation import simp
-from topoptlab.fem import interpolate
-from topoptlab.elements.bilinear_quadrilateral  import shape_functions_dxi, invjacobian, invjacobian_rectangle
 
-from femfrac.fracture import burn_max_element, get_vm_stress, weaken_structure, insert_random_voids, insert_hierarchical_gaps
-# debugging
-import os
-# MAIN DRIVER
-def run_tensile_test(nelx, 
-                     nely, 
-                     nelz=None,
-                     xPhys=None, 
-                     penal=3, 
-                     kmax=1.0, 
-                     kmin=1e-9, 
-                     lin_solver="cvxopt-cholmod", 
-                     preconditioner=None,
-                     assembly_mode="lower", 
-                     l=1.,
-                     file="stationary_heatconduction",
-                     thresholds=None,
-                     export=True):
-    """
-    Run a single finite element simulation on a regular grid performing a 
-    tensile test pulling along x-direction.
+from femfrac.postprocessing import export_vtk
+from femfrac.params import normalize_params, init_state
+from femfrac.fracture import burn_max_element, get_vm_stress, insert_random_voids, insert_hierarchical_gaps
 
-    Parameters
-    ----------
-    nelx : int
-        number of elements in x direction.
-    nely : int
-        number of elements in y direction.
-    nelz : int or None
-        number of elements in z direction. Only important if ndim is 3.
-    xPhys : np.ndarray
-        physical SIMP density
-    penal : float
-        penalty exponent for the SIMP method.
-    kmax : float
-        (maximum) heat conductivity. If xPhys is None, all elements take this 
-        value.
-    kmin : float
-        minimum heat conductivity for the modified SIMP approach.
-    solver : str
-        solver for linear systems. Check function lin solve for available 
-        options.
-    preconditioner : str or None
-        preconditioner for linear systems. 
-    assembly_mode : stshape_functions_dxir
-        whether full or only lower triangle of linear system / matrix is 
-        created.
-    l : float or tuple of length (ndim) or np.ndarray of shape (ndim)
-        side lengths of each element
-    file : str
-        name of output files
-    export : bool
-        if True, export design as vtk file.
 
-    Returns
-    -------
-    None.
+def run_tensile_test(params, state=None):
+    """Run a stationary heat-conduction FE simulation. Returns {"params","state"}."""
+    p = normalize_params(params)
+    st = init_state(p) if state is None else dict(state)
 
-    """
-    #
-    if nelz is None:
-        ndim = 2
+    nelx, nely, nelz = p["nelx"], p["nely"], p["nelz"]
+    ndim = p["ndim"]
+    if ndim == 2:
         lk = lk_poisson_2d
         create_edofMat = create_edofMat2d
         bc = heatplate_2d
     else:
-        ndim = 3
-        lk = lk_poisson_2d
+        lk = lk_poisson_3d
         create_edofMat = create_edofMat3d
         bc = heatplate_3d
-    # 
-    if isinstance(l,float):
-        l = np.array( [l for i in np.arange(ndim)])
-    # total number of design variables/elements
-    n = np.array([nelx,nely,nelz][:ndim])
-    #
+
+    xPhys = st.get("xPhys")
     if xPhys is None:
-        xPhys = np.ones((np.prod(n).astype(int),1), 
-                        dtype=float, order='F')
-    # get element stiffness matrix and element of freedom matrix
-    KE = lk(k=1.0, 
-            l=l)
-    # infer nodal degrees of freedom assuming that we have 4/8 nodes in 2/3
-    nd_ndof = int(KE.shape[0]/2**ndim)
-    # number of degrees of freedom
-    ndof = np.prod(n+1)*nd_ndof
-    # element degree of freedom matrix plus some helper indices
-    edofMat, n1, n2, n3, n4 = create_edofMat(nelx=nelx,
-                                             nely=nely,
-                                             nelz=nelz,
-                                             nnode_dof=nd_ndof)
-    # Construct the index pointers for the coo format
-    iK,jK = create_matrixinds(edofMat,
-                              mode=assembly_mode)
-    if assembly_mode == "lower":
-        assm_indcs = np.column_stack(np.tril_indices_from(KE))
-        assm_indcs = assm_indcs[np.lexsort( (assm_indcs[:,0],assm_indcs[:,1]) )]
-    elif assembly_mode == "full":
-        pass 
+        xPhys = np.ones((np.prod(p["n"]).astype(int), 1), dtype=float, order="F")
+        st["xPhys"] = xPhys
+
+    l = p["l"]
+    Ke = lk(k=1.0, l=l)
+    nd_ndof = int(Ke.shape[0] / 2 ** ndim)
+    ndof = int(np.prod(p["n"] + 1) * nd_ndof)
+    edofMat, n1, n2, n3, n4 = create_edofMat(nelx=nelx, nely=nely, nelz=nelz, nnode_dof=nd_ndof)
+    iK, jK = create_matrixinds(edofMat, mode=p.get("assembly_mode", "lower"))
+
+    if p.get("assembly_mode", "lower") == "lower":
+        assm_indcs = np.column_stack(np.tril_indices_from(Ke))
+        assm_indcs = assm_indcs[np.lexsort((assm_indcs[:, 0], assm_indcs[:, 1]))]
+    elif p.get("assembly_mode") == "full":
+        assm_indcs = None
     else:
-        raise ValueError("Unknown assembly_mode: ", assembly_mode)
-    # BC's and support
-    u,f,fixed,free,_ = bc(nelx=nelx,
-                          nely=nely,
-                          nelz=nelz,
-                          ndof=ndof)
-    # interpolate material properties
-    Kes = kmax*KE[None,:,:]*simp(xPhys=xPhys, 
-                                 eps=kmin/kmax, 
-                                 penal=penal)[:,:,None]
-    # entries of stiffness matrix
-    if assembly_mode == "full":
-        # this here is more memory efficient than Kes.flatten() as it
-        # provides a view onto the original Kes array instead of a copy
+        raise ValueError("Unknown assembly_mode: " + str(p.get("assembly_mode")))
+
+    bc_out = bc(nelx=nelx, nely=nely, nelz=nelz, ndof=ndof)
+    # topoptlab bc may return tuple
+    if isinstance(bc_out, dict):
+        u, f, fixed, free = bc_out["u"], bc_out["f"], bc_out["fixed"], bc_out["free"]
+    else:
+        u, f, fixed, free, _ = bc_out
+
+    kmax = p.get("kmax", p.get("Emax", 1.0))
+    kmin = p.get("kmin", p.get("Emin", 1e-9))
+    Kes = kmax * Ke[None, :, :] * simp(xPhys=xPhys, eps=kmin / kmax, penal=p["penal"])[:, :, None]
+    if p.get("assembly_mode", "lower") == "full":
         sK = Kes.reshape(np.prod(Kes.shape))
-    elif assembly_mode == "lower":
-        sK = Kes[:,
-                 assm_indcs[:,0],
-                 assm_indcs[:,1]].reshape( np.prod(n)*int(KE.shape[-1]/2*(KE.shape[-1]+1)))
-    # assemble completely
-    KE = assemble_matrix(sK=sK,
-                         iK=iK,
-                         jK=jK,
-                         ndof=ndof,
-                         solver=lin_solver,
-                         springs=None)
+    else:
+        sK = Kes[:, assm_indcs[:, 0], assm_indcs[:, 1]].reshape(np.prod(p["n"]) * int(Ke.shape[-1] / 2 * (Ke.shape[-1] + 1)))
+
+    K = assemble_matrix(sK=sK, iK=iK, jK=jK, ndof=ndof, solver=p["lin_solver"], springs=None)
     rhs = f
-    # apply boundary conditions to matrix
-    KE = apply_bc(K=KE,
-                  solver=lin_solver,
-                  free=free,fixed=fixed)
-    # solve linear system. fact is a factorization and precond a preconditioner
-    u[free, :], fact, precond, = solve_lin(K=KE, 
-                                           rhs=rhs[free], 
-                                           solver=lin_solver,
-                                           preconditioner=preconditioner)
-    #
-    '''
-    print(edofMat[0])
-    print(len(T))
-    print(T[0])
-    print(T[0].shape)
-    print(T[[[0,1,2], [1,2,3], [5,6,7]],0])    
-    print(T[edofMat, 0].shape) 
-    delta_N_e = shape_functions_dxi(0,0)
-    print(shape_functions_dxi(0,0).shape)
-    print(T[edofMat,0][0:2])
-    print(shape_functions_dxi(0,0))
-    J_e_inv = invjacobian_rectangle(2,2) 
-    B_e = delta_N_e @ J_e_inv
-    print((T[edofMat,0][...,None]*B_e))
-    print((T[edofMat,0][...,None]*B_e).shape)
-    print((T[edofMat,0][...,None]*B_e).sum(axis=1).shape)
-    print((T[edofMat,0][...,None]*shape_functions_dxi(0,0)).sum(axis=1).shape)
-    #print(([[1,1,1,1,1,1]][...,None]*shape_functions_dxi(0,0)).sum(axis=1))
-    '''
-    sigma_von_mises = get_vm_stress(u, xPhys, edofMat, nelz)
-    if export:
-        export_vtk(filename=file,
-                   nelx=nelx,
-                   nely=nely,
-                   nelz=nelz,
-                   xPhys=xPhys,
-                   elem_size=l,
-                   u=u,
-                   f=f, 
-                   stress_vm=sigma_von_mises)
-    
-    return u, xPhys, edofMat, sigma_von_mises
+    p["K_raw"] = K
+    K_bc = apply_bc(K=K, solver=p["lin_solver"], free=free, fixed=fixed)
+    u[free, :], fact, precond = solve_lin(K=K_bc, rhs=rhs[free], solver=p["lin_solver"],
+                                          preconditioner=p["preconditioner"])
 
-def get_x_coordinate(i, nelx, nely, nelz):
-    if nelz==None:
-        return i//nelx
-    else:
-        pass
+    p["Ke"] = Ke
+    p["K"] = K_bc
+    p["edofMat"] = edofMat
+    st.update({"u": u, "f": f, "free": free, "fixed": fixed, "ndof": ndof, "nd_ndof": nd_ndof,
+               "fact": fact, "precond": precond, "xPhys": xPhys})
 
-def get_y_coordinate(i, nelx, nely, nelz):
-    if nelz==None:
-        return i%nelx
-    else:
-        pass
+    sigma_vm = get_vm_stress(p, st)["sigma_vm"]
+    st["sigma_vm"] = sigma_vm
 
-def make_xPhys_gradient(xPhys, nelx, nely, nelz):
-    pass
+    if p.get("export", True):
+        export_vtk(p, st, filename=p.get("file"), xPhys=xPhys, u=u, f=f, stress_vm=sigma_vm)
+
+    return {"params": p, "state": st}
 
 
+def make_xPhys_gradient(params, state):
+    return {"params": normalize_params(params), "state": dict(state)}
 
 
-def make_precrack(xPhys:np.arry[float], nelx, nely, nelz, xpos: int, length: int = 10, width: int = 2):
-    for i in range(0,width):
-        precrack_i = int(nely*xpos + nely*i)
+def make_precrack(params, xPhys, xpos: int, length: int = 10, width: int = 2):
+    p = normalize_params(params)
+    nely = p["nely"]
+    xPhys = np.asarray(xPhys).copy()
+    for i in range(0, width):
+        precrack_i = int(nely * xpos + nely * i)
         precrack_e = int(precrack_i + length)
         xPhys[precrack_i:precrack_e] = 0
-    return xPhys 
+    return {"xPhys": xPhys, "params": p}
+
 
 if __name__ == "__main__":
-    #
-    nelx = 4
-    nely = 4
-    nelz = None
-    steps = 1
-    #
-    if nelz is None:
-        ndim = 2
-    else:
-        ndim=3
     import sys
-    if len(sys.argv)>1: 
+    nelx, nely, nelz = 4, 4, None
+    steps = 1
+    if len(sys.argv) > 1:
         nelx = int(sys.argv[1])
-    if len(sys.argv)>2: 
+    if len(sys.argv) > 2:
         nely = int(sys.argv[2])
-    if len(sys.argv)>3: 
+    if len(sys.argv) > 3:
         nelz = int(sys.argv[3])
-    # 
-    n = np.array([nelx,nely,nelz][:ndim])
-    thresholds = np.random.rand(np.prod(n).astype(int),1) *0.1 + 0.9
-    xPhys = np.ones((np.prod(n).astype(int),1))
-    #xPhys = make_gradient(xPhys, nelx, nely, nelz)
-    xPhys, heights = insert_hierarchical_gaps(xPhys, nelx, nely, nelz, 5, 0, 4)
-    xPhys = insert_random_voids(xPhys, np.sum(heights),nelx, nely, nelz)
-    #xPhys = make_precrack(xPhys, nelx, nely, nelz, xpos=nelx/2, length=20, width=1)
-    # get element stiffness matrix and element o
-    u, xPhys, edofMat, sigma_von_mises = run_tensile_test(nelx=nelx, nely=nely, nelz=nelz,xPhys=xPhys ,file=f"visualisation/hierarchical/tensile_test_0", thresholds=thresholds)
-    xPhys = burn_max_element(sigma_von_mises, xPhys, thresholds )
-    for step in range(1,steps):
-        u, xPhys, edofMat, sigma_von_mises =  run_tensile_test(nelx=nelx, nely=nely, nelz=nelz, xPhys=xPhys, file=f"visualisation/hierarchical/tensile_test_{step}", thresholds=thresholds)
-        xPhys = burn_max_element(sigma_von_mises, xPhys, thresholds)
-        
+
+    params = normalize_params({
+        "nelx": nelx, "nely": nely, "nelz": nelz,
+        "penal": 3, "Emax": 1.0, "Emin": 1e-9,
+        "lin_solver": "cvxopt-cholmod", "preconditioner": None,
+        "assembly_mode": "lower", "l": 1.0,
+        "file": "stationary_heatconduction", "export": True, "steps": steps,
+    })
+    n = params["n"]
+    thresholds = np.random.rand(np.prod(n).astype(int), 1) * 0.1 + 0.9
+    xPhys = np.ones((np.prod(n).astype(int), 1))
+    hg = insert_hierarchical_gaps(xPhys, params, 5, 0, 4)
+    xPhys, heights = hg["xPhys"], hg["heights"]
+    xPhys = insert_random_voids(xPhys, np.sum(heights), params)["xPhys"]
+    state = init_state(params, xPhys=xPhys, thresholds=thresholds)
+
+    params["file"] = "visualisation/hierarchical/tensile_test_0"
+    out = run_tensile_test(params, state)
+    params, state = out["params"], out["state"]
+    out = burn_max_element(params, state)
+    params, state = out["params"], out["state"]
+    for step in range(1, params["steps"]):
+        params["file"] = f"visualisation/hierarchical/tensile_test_{step}"
+        out = run_tensile_test(params, state)
+        params, state = out["params"], out["state"]
+        out = burn_max_element(params, state)
+        params, state = out["params"], out["state"]
