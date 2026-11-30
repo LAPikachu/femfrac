@@ -5,7 +5,10 @@ from femfrac.disorder import get_yield, weibull_redistribute
 from femfrac.params import normalize_params
 from scipy.ndimage import gaussian_filter
 from topoptlab.utils import map_eltoimg, map_imgtoel
-
+from topoptlab.elements.trilinear_hexahedron import shape_functions_dxi as shape_functions_dxi_trilinear_hexahedron
+from topoptlab.elements.trilinear_hexahedron import invjacobian_cuboid as invjacobian_cuboid_trilinear_hexahedron 
+from topoptlab.elements.bilinear_quadrilateral import shape_functions_dxi as shape_functions_dxi_bilinear_quadrilateral 
+from topoptlab.elements.bilinear_quadrilateral import invjacobian_rectangle as invjacobian_rectangle_bilinear_quadrilateral  
 
 def get_x_coordinate(i, params):
     p = normalize_params(params)
@@ -101,18 +104,16 @@ def get_element_strain(u, params, state=None, edofMat=None, l=1.0):
     l = p.get("l", l)
     l = np.atleast_1d(np.asarray(l, dtype=float)).ravel()
     if nelz is None:
-        from topoptlab.elements.bilinear_quadrilateral import shape_functions_dxi, invjacobian_rectangle
         if l.size == 1:
             l = np.repeat(l, 2)
-        delta_N_e = shape_functions_dxi(0, 0)
-        J_e_inv = invjacobian_rectangle(l[0], l[1])
+        delta_N_e = shape_functions_dxi_bilinear_quadrilateral(0, 0)
+        J_e_inv = invjacobian_rectangle_bilinear_quadrilateral(l[0], l[1])
         B_e = delta_N_e @ J_e_inv
     else:
-        from topoptlab.elements.trilinear_hexahedron import shape_functions_dxi, invjacobian_cuboid
         if l.size == 1:
             l = np.repeat(l, 3)
-        delta_N_e = shape_functions_dxi(0, 0, 0)
-        J_e_inv = invjacobian_cuboid(l[0], l[1], l[2])
+        delta_N_e = shape_functions_dxi_trilinear_hexahedron(0, 0, 0)
+        J_e_inv = invjacobian_cuboid_trilinear_hexahedron(l[0], l[1], l[2])
         B_e = delta_N_e @ J_e_inv
     if edofMat.shape[1] == 8:
         ux = u[::2]
