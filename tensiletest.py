@@ -220,7 +220,7 @@ if __name__ == "__main__":
     out = get_stiffnessmatrix(params, state)
     params, state = out["params"], out["state"]
 
-    params["file"] =  "visualisation/shear/{argbc}/{argbc}_{argk}_0".format(
+    params["file"] =  "visualisation/{argbc}/{argbc}_{argk}_0".format(
                                     argbc = params["bc"], argk = params["k"])
     out = fem_tensiletest(params, state)
     params, state = out["params"], out["state"]
@@ -249,7 +249,8 @@ if __name__ == "__main__":
         fixed_or_not[state["fixed"]] = 1
         fixed_or_not_dict = {"fixed_x": fixed_or_not[::2, None], "fixed_y": fixed_or_not[1::2, None]}
         if step % 100 == 0:
-            params["file"] = f"visualisation/shear/pure_shear/pure_shear_k{params['k']}_{step}"
+            params["file"] =  "visualisation/{argbc}/{argbc}_{argk}_{argstep}".format(
+                                    argbc = params["bc"], argk = params["k"], argstep = step)
             export_vtk(params, state,
                        filename=params["file"],
                        xPhys=state["xPhys"] - state["damage"],
