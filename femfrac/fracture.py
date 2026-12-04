@@ -231,21 +231,41 @@ def gaussian_filter_eps(eps, params, sigma=3.0, mode="nearest"):
     return {"eps": map_imgtoel(img, nelx=nelx, nely=nely)}
 
 
-def get_vm_stress(params, state):
-    p = normalize_params(params)
-    st = state
-    u = st["u"]
-    xPhys = st["xPhys"]
-    edofMat = p["edofMat"]
-    nelx, nely, nelz = p["nelx"], p["nely"], p["nelz"]
-    l = p["l"]
-    C = xPhys.reshape(-1, 1)
-    eps_unfiltered = get_element_strain(u, p, st, edofMat=edofMat, l=l)["eps"]
-    eps = gaussian_filter_eps(eps_unfiltered, p, sigma=3.0, mode="nearest")["eps"]
-    stress = get_stress_tensor(eps, p)["stress"]
+def get_vm_stress(eps, xPhys, nelx, nely, nelz=None, params=None, sigma=3.0, mode="nearest"):
+    """
+    Compute von Mises stress from a precomputed element strain field.
+
+    Parameters
+    ----------
+    eps : np.ndarray
+        Element strain field of shape (nelx*nely, 4) (2D) unfiltered strain.
+    xPhys : np.ndarray
+        Physical densities for SIMP scaling, shape (nelem,1) or (nelem,).
+    nelx, nely : int
+        Number of elements in x/y direction.
+    nelz : int or None
+        Number of elements in z direction (3D). Only important if ndim is 3.
+    params : dict or None, optional
+        If provided, used by ``get_stress_tensor`` to read ``E`` and ``nu``
+        (falls back to defaults 100 and 0.42). Typically the normalized
+        simulation params dict.
+    sigma : float, optional
+        Gaussian standard deviation in element units for filtering. Default 3.0.
+    mode : str, optional
+        Boundary handling for ``gaussian_filter``. Default "nearest".
+
+    Returns
+    -------
+    dict with keys "sigma_vm" and "eps" (filtered strain).
+    """
+    eps = np.asarray(eps, dtype=float)
+    img = map_eltoimg(eps, nelx=nelx, nely=nely)
+    img = gaussian_filter(img, sigma=sigma, mode=mode, axes=(0, 1))
+    eps_filtered = map_imgtoel(img, nelx=nelx, nely=nely)
+    stress = get_stress_tensor(eps_filtered, params)["stress"]
     sxx, syy, sxy = stress
     sigma_vm = von_mises_stress(np.squeeze([sxx, syy, sxy], axis=2).T, ndim=2)
-    return {"sigma_vm": sigma_vm, "eps": eps, "C": C}
+    return {"sigma_vm": sigma_vm, "eps": eps_filtered}
 
 
 def weaken_structure(index, xPhys):

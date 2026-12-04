@@ -81,7 +81,9 @@ def run_tensile_test(params, state=None):
     st.update({"u": u, "f": f, "free": free, "fixed": fixed, "ndof": ndof, "nd_ndof": nd_ndof,
                "fact": fact, "precond": precond, "xPhys": xPhys})
 
-    sigma_vm = get_vm_stress(p, st)["sigma_vm"]
+    eps = np.array(get_element_strain(st["u"], p, st, edofMat=p["edofMat"], l=p["l"])["eps"])
+    xp = st["xPhys"] if st["xPhys"] is not None else p.get("xPhys")
+    sigma_vm = get_vm_stress(eps, xPhys=xp, nelx=p["nelx"], nely=p["nely"], nelz=p.get("nelz"), params=p)["sigma_vm"]
     st["sigma_vm"] = sigma_vm
 
     if p.get("export", True):

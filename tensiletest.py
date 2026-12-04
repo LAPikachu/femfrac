@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+import time
 import os
 import numpy as np
 
@@ -155,13 +156,17 @@ def fem_tensiletest(params, state=None):
         print("eps_yy measured ", np.abs(u[1::3]).max() / (p["nely"] * l[1]))
         print("eps_zz measured ", np.abs(u[2::3]).max() / (p["nelz"] * l[2]))
 
-    if st.get("eps") is None or st.get("eps_pl") is None:
-        st["eps"] = np.array(get_element_strain(u, p, st, edofMat=p["edofMat"], l=l)["eps"])
-        st["eps_pl"] = np.zeros(st["eps"].shape, dtype=float)
-
-    vm_out = get_vm_stress(p, st)
+    eps = np.array(get_element_strain(u, p, st, edofMat=p["edofMat"], l=l)["eps"])
+    st["eps"] = eps
+    st["eps_pl"] = np.zeros(st["eps"].shape, dtype=float)
+    start = time.perf_counter()
+    vm_out = get_vm_stress(eps, xPhys=(st.get("xPhys") if st.get("xPhys") is not None else p.get("xPhys")),
+                           nelx=p["nelx"], nely=p["nely"], nelz=p.get("nelz"),
+                           params=p)
     st["sigma_vm"] = vm_out["sigma_vm"]
-    st["eps"] = get_element_strain(u, p, st, edofMat=p["edofMat"], l=l)["eps"]
+    elapsed = time.perf_counter() - start
+    print("elapsed time for calulating")
+    # st["eps"] already set above; vm_out["eps"] is the filtered strain if needed
 
     fixed_or_not = np.zeros(st["f"].shape[0])
     fixed_or_not[fixed] = 1
@@ -187,7 +192,7 @@ if __name__ == "__main__":
     nelx = 64
     nely = 64
     nelz = None
-    steps = 1000
+    steps = 100
     if len(sys.argv) > 1:
         nelx = int(sys.argv[1])
     if len(sys.argv) > 2:
@@ -206,7 +211,7 @@ if __name__ == "__main__":
         "sign": 1,
         "export": True,
         "steps": steps,
-        "file": "visualisation/shear/pure_shear/pure_shear_k4_0",
+        "file": "dummy/dummy/dummy",
     })
     
 
@@ -242,9 +247,16 @@ if __name__ == "__main__":
         state["u"][state["free"], :] = u_sol
         state["fact"] = fact
         state["precond"] = precond
-        state["eps"] = np.array(get_element_strain(state["u"], params, state, edofMat=params["edofMat"], l=params["l"])["eps"])
-        vm_out = get_vm_stress(params, state)
+        eps = np.array(get_element_strain(state["u"], params, state, edofMat=params["edofMat"], l=params["l"])["eps"])
+        state["eps"] = eps
+        state["eps_pl"] = np.zeros(state["eps"].shape, dtype=float)
+        start = time.perf_counter()
+        vm_out = get_vm_stress(eps, xPhys=(state.get("xPhys") if state.get("xPhys") is not None else params.get("xPhys")),
+                               nelx=params["nelx"], nely=params["nely"], nelz=params.get("nelz"),
+                               params=params)
         state["sigma_vm"] = vm_out["sigma_vm"]
+        elapsed = time.perf_counter() - start
+        print(f'Took {elapsed:.6f} seconds \n')
         fixed_or_not = np.zeros(state["f"].shape[0])
         fixed_or_not[state["fixed"]] = 1
         fixed_or_not_dict = {"fixed_x": fixed_or_not[::2, None], "fixed_y": fixed_or_not[1::2, None]}
