@@ -9,7 +9,8 @@ from topoptlab.elements.bilinear_quadrilateral import create_edofMat as create_e
 from topoptlab.elements.trilinear_hexahedron import create_edofMat as create_edofMat3d
 from topoptlab.elements.linear_elasticity_2d import lk_linear_elast_2d
 from topoptlab.elements.linear_elasticity_3d import lk_linear_elast_3d
-from topoptlab.fem import assemble_matrix, apply_bc
+from topoptlab.fem import assemble_matrix
+from topoptlab.fem_solvers.bc_routines import apply_bc
 from topoptlab.solve_linsystem import solve_lin
 
 from femfrac.postprocessing import export_vtk, remove_rigid_body_motion
